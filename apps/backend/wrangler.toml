@@ -2,13 +2,17 @@ name = "printanything"
 main = "src/index.ts"
 compatibility_date = "2024-11-15"
 compatibility_flags = ["nodejs_compat"]
+account_id = "a8b25c7da1a98711db80835472623264"
+workers_dev = true
+route = "printanything.omnighost.workers.dev"
 
 [vars]
-# Environment variables - set via wrangler secret
+# Env vars - set via wrangler secret
 ENVIRONMENT = "development"
 NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY = ""
 CLERK_SECRET_KEY = ""
 RESEND_API_KEY = ""
+IMGBB_API_KEY = ""
 SUPER_ADMIN_JWT_SECRET = "super-admin-secret-change-in-production"
 
 [[kv_namespaces]]
@@ -21,12 +25,12 @@ binding = "PRINT_DB"
 database_name = "print-saas-db"
 database_id = "0e4dbbc0-6201-4b94-bdb1-ccac04cf73a7"
 
-# R2 Bucket - TODO: enable R2 in Cloudflare Dashboard, then uncomment
+# R2 Bucket - Commented out, using ImgBB for images instead
 # [[r2_buckets]]
 # binding = "PRINT_R2"
 # bucket_name = "print-saas-files"
 
-# AI - TODO: verify AI binding works, may need account enablement
+# AI - TODO: verify AI binding works, may require account enablement
 # [ai]
 
 # Scheduled jobs (cron triggers)
@@ -47,11 +51,3 @@ id = "95a8522bb52946eb92268e7b101851f2"
 binding = "PRINT_DB"
 database_name = "print-saas-db"
 database_id = "0e4dbbc0-6201-4b94-bdb1-ccac04cf73a7"
-
-# [[env.production.r2_buckets]] - Requires R2 enabled in Dashboard
-# binding = "PRINT_R2"
-# bucket_name = "print-saas-files"
-
-[observability]
-enabled = true
-head_sampling_rate = 1

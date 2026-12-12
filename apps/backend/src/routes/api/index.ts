@@ -1,6 +1,9 @@
 import { Hono } from 'hono';
 import type { AppEnv } from '../../types';
 
+// Import upload routes for public endpoint (no shop auth required)
+import uploadRoutes from './upload';
+
 const apiRoutes = new Hono<AppEnv>();
 
 // Health check endpoint (no auth required)
@@ -26,6 +29,9 @@ apiRoutes.get('/version', async (c) => {
   });
 });
 
+// Image upload endpoint (public - no shop required)
+apiRoutes.route('/upload', uploadRoutes);
+
 // API root
 apiRoutes.get('/', async (c) => {
   return c.json({
@@ -36,6 +42,7 @@ apiRoutes.get('/', async (c) => {
       endpoints: [
         { method: 'GET', path: '/api/health', description: 'Health check' },
         { method: 'GET', path: '/api/version', description: 'API version info' },
+        { method: 'POST', path: '/api/upload/image', description: 'Upload image (multipart/form-data with file field)' },
       ],
     },
   });

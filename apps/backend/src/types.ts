@@ -151,13 +151,14 @@ export interface SuperAdmin {
 export interface Bindings {
   PRINT_DB: D1Database;
   PRINT_KV: KVNamespace;
-  PRINT_R2: R2Bucket;
+  PRINT_R2?: R2Bucket;  // Optional - using ImgBB for images instead
   AI?: Ai;
   RESEND_API_KEY?: string;
   CLERK_SECRET_KEY?: string;
   CLERK_JWKS?: unknown;
   CLERK_DOMAIN?: string;
   SUPER_ADMIN_JWT_SECRET?: string;
+  IMGBB_API_KEY?: string;  // ImgBB API key for image uploads
 }
 
 /**
