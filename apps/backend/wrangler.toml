@@ -1,0 +1,50 @@
+name = "print-saas-backend"
+main = "src/index.ts"
+compatibility_date = "2024-11-15"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+# Environment variables - set via wrangler secret
+DATABASE_URL = ""
+JWT_SECRET = ""
+RESEND_API_KEY = ""
+CLERK_SECRET_KEY = ""
+
+[[kv_namespaces]]
+binding = "PRINT_KV"
+id = ""
+
+[[d1_databases]]
+binding = "PRINT_DB"
+database_name = "print-saas-db"
+database_id = ""
+
+[[r2_buckets]]
+binding = "PRINT_R2"
+bucket_name = "print-saas-files"
+
+[ai]
+binding = "AI"
+
+[triggers]
+crons = ["*/30 * * * *", "0 * * * *"]
+
+[dev]
+ip = "127.0.0.1"
+port = 8787
+
+[env.production]
+vars = { ENVIRONMENT = "production" }
+[[env.production.kv_namespaces]]
+binding = "PRINT_KV"
+id = ""
+
+[[env.production.d1_databases]]
+binding = "PRINT_DB"
+database_name = "print-saas-db"
+database_id = ""
+
+[observability]
+enabled = true
+head_sampling_rate = 1
+destinations = ["ai_logs", "edge_console"]
