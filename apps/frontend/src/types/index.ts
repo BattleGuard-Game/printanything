@@ -75,3 +75,17 @@ export interface Customer {
   name?: string;
   phone?: string;
 }
+
+export interface User {
+  id: string;
+  email: string;
+  name: string;
+  role?: 'SUPER_ADMIN' | 'SHOP_OWNER';
+  shopId?: string;
+  shopName?: string;
+  phone?: string;
+  email_verified: boolean;
+  otp_verified: boolean;
+  created_at: string;
+  updated_at: string;
+}
