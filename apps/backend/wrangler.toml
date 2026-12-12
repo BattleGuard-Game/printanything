@@ -1,4 +1,4 @@
-name = "print-saas-backend"
+name = "printanything"
 main = "src/index.ts"
 compatibility_date = "2024-11-15"
 compatibility_flags = ["nodejs_compat"]
@@ -13,20 +13,21 @@ SUPER_ADMIN_JWT_SECRET = "super-admin-secret-change-in-production"
 
 [[kv_namespaces]]
 binding = "PRINT_KV"
-id = ""
+id = "95a8522bb52946eb92268e7b101851f2"
 
 # D1 Database - binding name is "PRINT_DB" to match our code
 [[d1_databases]]
 binding = "PRINT_DB"
 database_name = "print-saas-db"
-database_id = ""
+database_id = "0e4dbbc0-6201-4b94-bdb1-ccac04cf73a7"
 
-[[r2_buckets]]
-binding = "PRINT_R2"
-bucket_name = "print-saas-files"
+# R2 Bucket - TODO: enable R2 in Cloudflare Dashboard, then uncomment
+# [[r2_buckets]]
+# binding = "PRINT_R2"
+# bucket_name = "print-saas-files"
 
-[ai]
-binding = "AI"
+# AI - TODO: verify AI binding works, may need account enablement
+# [ai]
 
 # Scheduled jobs (cron triggers)
 [triggers]
@@ -40,14 +41,17 @@ port = 8787
 vars = { ENVIRONMENT = "production" }
 [[env.production.kv_namespaces]]
 binding = "PRINT_KV"
-id = ""
+id = "95a8522bb52946eb92268e7b101851f2"
 
 [[env.production.d1_databases]]
 binding = "PRINT_DB"
 database_name = "print-saas-db"
-database_id = ""
+database_id = "0e4dbbc0-6201-4b94-bdb1-ccac04cf73a7"
+
+# [[env.production.r2_buckets]] - Requires R2 enabled in Dashboard
+# binding = "PRINT_R2"
+# bucket_name = "print-saas-files"
 
 [observability]
 enabled = true
 head_sampling_rate = 1
-destinations = ["ai_logs", "edge_console"]
