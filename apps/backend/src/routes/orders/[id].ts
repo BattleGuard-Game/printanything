@@ -1,184 +1,140 @@
 import { Hono } from 'hono';
+import type { AppEnv } from '../../types';
 import { z } from 'zod';
-import { db } from '../../services/database';
 
-const router = new Hono();
+const orderDetailRoutes = new Hono<AppEnv>();
 
-// Get single order
-router.get('/', async (c) => {
-  try {
-    const orderId = c.req.param('id');
-    const shopSlug = c.req.param('shopSlug') || c.req.path().split('/')[2];
+const orderIdSchema = z.string().uuid();
 
-    // Get shop
-    const shops = await db.query<{ id: string }>(
-      'SELECT id FROM shops WHERE slug = ?',
-      [shopSlug]
-    );
-
-    if (shops.length === 0) {
-      return c.json({
-        success: false,
-        error: {
-          code: 'SHOP_NOT_FOUND',
-          message: 'Shop not found'
-        }
-      }, 404);
-    }
-
-    const shopId = shops[0].id;
-
-    const orders = await db.query(
-      `SELECT o.*, p.payment_status, aj.agent_id, aj.status as agent_status 
-       FROM orders o 
-       LEFT JOIN payments p ON o.id = p.order_id 
-       LEFT JOIN agent_health aj ON o.shop_id = aj.shop_id 
-       WHERE o.id = ? AND o.shop_id = ?`,
-      [orderId, shopId]
-    );
-
-    if (orders.length === 0) {
-      return c.json({
-        success: false,
-        error: {
-          code: 'ORDER_NOT_FOUND',
-          message: 'Order not found'
-        }
-      }, 404);
-    }
-
-    return c.json({
-      success: true,
-      data: {
-        order: orders[0]
-      }
-    });
-  } catch (error) {
-    console.error('Get order error:', error);
+/**
+ * GET /:shopSlug/api/order/[id] - Get specific order
+ */
+orderDetailRoutes.get('/', async (c) => {
+  const shop = c.get('shop')!;
+  const db = c.env?.PRINT_DB;
+  
+  const orderId = c.req.param('id');
+  
+  // Validate order ID
+  if (!orderIdSchema.safeParse(orderId).success) {
     return c.json({
       success: false,
       error: {
-        code: 'INTERNAL_ERROR',
-        message: 'Failed to fetch order'
-      }
-    }, 500);
+        code: 'INVALID_ID',
+        message: 'Invalid order ID format',
+      },
+    }, 400);
   }
-});
-
-// Update order verification status
-router.patch('/verify', async (c) => {
-  try {
-    const orderId = c.req.param('id');
-    const shopSlug = c.req.param('shopSlug');
-
-    const body = await c.req.json();
-    const schema = z.object({
-      verified: z.boolean()
-    });
-
-    const validated = schema.parse(body);
-
-    const shop = await db.query<{ id: string }>(
-      'SELECT id FROM shops WHERE slug = ?',
-      [shopSlug]
-    );
-
-    if (shop.length === 0) {
-      return c.json({
-        success: false,
-        error: { code: 'SHOP_NOT_FOUND', message: 'Shop not found' }
-      }, 404);
-    }
-
-    await db.query(
-      'UPDATE orders SET otp_verified = ? WHERE id = ? AND shop_id = ?',
-      [validated.verified ? 1 : 0, orderId, shop[0].id]
-    );
-
-    return c.json({
-      success: true,
-      data: {
-        message: `Order ${validated.verified ? 'verified' : 'unverified'} successfully`
-      }
-    });
-  } catch (error) {
-    if (error instanceof z.ZodError) {
-      return c.json({
-        success: false,
-        error: {
-          code: 'VALIDATION_ERROR',
-          message: 'Invalid input',
-          details: error.errors
-        }
-      }, 400);
-    }
-
+  
+  // Get order
+  const order = await db?.prepare(`
+    SELECT id, shop_id, status, print_status, page_count, copies,
+           color_mode, estimated_total, pickup_pin, customer_name,
+           customer_phone, file_url, otp_verified, created_at, 
+           updated_at, completed_at
+    FROM orders 
+    WHERE id = ? AND shop_id = ?
+  `).bind(orderId, shop.id).first();
+  
+  if (!order) {
     return c.json({
       success: false,
       error: {
-        code: 'INTERNAL_ERROR',
-        message: 'Failed to update order'
-      }
-    }, 500);
+        code: 'ORDER_NOT_FOUND',
+        message: 'Order not found',
+      },
+    }, 404);
   }
+  
+  // Get associated print job if exists
+  const printJob = await db?.prepare(`
+    SELECT id, order_id, agent_id, status, file_url, page_count, 
+           copies, color_mode, assigned_at, started_at, completed_at,
+           error_message, created_at, updated_at
+    FROM print_jobs 
+    WHERE order_id = ?
+  `).bind(orderId).first();
+  
+  return c.json({
+    success: true,
+    data: {
+      order: {
+        ...order,
+        printJob: printJob || null,
+      },
+    },
+  });
 });
 
-// Cancel order
-router.post('/cancel', async (c) => {
-  try {
-    const orderId = c.req.param('id');
-    const shopSlug = c.req.param('shopSlug');
-
-    const body = await c.req.json();
-    const schema = z.object({
-      reason: z.string().optional()
-    });
-
-    const validated = schema.parse(body);
-
-    const shop = await db.query<{ id: string }>(
-      'SELECT id FROM shops WHERE slug = ?',
-      [shopSlug]
-    );
-
-    if (shop.length === 0) {
-      return c.json({
-        success: false,
-        error: { code: 'SHOP_NOT_FOUND', message: 'Shop not found' }
-      }, 404);
-    }
-
-    await db.query(
-      'UPDATE orders SET status = \'cancelled\', cancelled_reason = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND shop_id = ? AND status NOT IN (\'cancelled\', \'picked_up\')',
-      [validated.reason || null, orderId, shop[0].id]
-    );
-
-    return c.json({
-      success: true,
-      data: {
-        message: 'Order cancelled successfully'
-      }
-    });
-  } catch (error) {
-    if (error instanceof z.ZodError) {
-      return c.json({
-        success: false,
-        error: {
-          code: 'VALIDATION_ERROR',
-          message: 'Invalid input',
-          details: error.errors
-        }
-      }, 400);
-    }
-
+/**
+ * PUT /:shopSlug/api/order/[id]/cancel - Cancel order
+ */
+orderDetailRoutes.put('/cancel', async (c) => {
+  const shop = c.get('shop')!;
+  const db = c.env?.PRINT_DB;
+  
+  const orderId = c.req.param('id');
+  
+  // Validate order ID
+  if (!orderIdSchema.safeParse(orderId).success) {
     return c.json({
       success: false,
       error: {
-        code: 'INTERNAL_ERROR',
-        message: 'Failed to cancel order'
-      }
-    }, 500);
+        code: 'INVALID_ID',
+        message: 'Invalid order ID format',
+      },
+    }, 400);
   }
+  
+  // Get current order status
+  const existingOrder = await db?.prepare(`
+    SELECT id, status, print_status FROM orders 
+    WHERE id = ? AND shop_id = ?
+  `).bind(orderId, shop.id).first();
+  
+  if (!existingOrder) {
+    return c.json({
+      success: false,
+      error: {
+        code: 'ORDER_NOT_FOUND',
+        message: 'Order not found',
+      },
+    }, 404);
+  }
+  
+  // Check if order can be cancelled
+  if (!(['pending', 'payment_pending', 'confirmed'] as string[]).includes((existingOrder?.status as string) || 'pending')) {
+    return c.json({
+      success: false,
+      error: {
+        code: 'CANNOT_CANCEL',
+        message: 'Order cannot be cancelled at this stage',
+      },
+    }, 400);
+  }
+  
+  // Update order status
+  await db?.prepare(`
+    UPDATE orders 
+    SET status = 'cancelled', print_status = 'error', updated_at = ?
+    WHERE id = ?
+  `).bind(new Date().toISOString(), orderId).run();
+  
+  // Update associated print jobs
+  await db?.prepare(`
+    UPDATE print_jobs 
+    SET status = 'error', error_message = 'Order cancelled', updated_at = ?
+    WHERE order_id = ?
+  `).bind(new Date().toISOString(), orderId).run();
+  
+  return c.json({
+    success: true,
+    data: {
+      message: 'Order cancelled successfully',
+      orderId,
+      newStatus: 'cancelled',
+    },
+  });
 });
 
-export default router;
+export default orderDetailRoutes;

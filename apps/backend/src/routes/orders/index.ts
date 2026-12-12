@@ -1,182 +1,185 @@
 import { Hono } from 'hono';
+import type { AppEnv } from '../../types';
 import { z } from 'zod';
-import { db } from '../../services/database';
-import { generatePickupPin, calculatePrice } from '../../lib/utils';
+import { generateId } from '../../lib/utils';
 
-const router = new Hono();
+const orderRoutes = new Hono<AppEnv>();
 
-// Create order
-router.post('/', async (c) => {
-  try {
-    const body = await c.req.json();
-    const shopSlug = c.req.param('shopSlug') || c.req.path().split('/')[1];
-    
-    const schema = z.object({
-      file_url: z.string().url('Invalid file URL'),
-      page_count: z.number().min(1, 'Page count must be at least 1'),
-      copies: z.number().min(1, 'Copies must be at least 1').max(100, 'Maximum 100 copies'),
-      color_mode: z.enum(['bw', 'color']),
-      customer_name: z.string().min(1, 'Customer name required'),
-      customer_phone: z.string().optional(),
-      otp_verified: z.boolean().optional().default(false),
-    });
+// Schema for order creation
+const orderCreateSchema = z.object({
+  pageCount: z.number().int().min(1).max(1000),
+  copies: z.number().int().min(1).max(100).default(1),
+  colorMode: z.enum(['bw', 'color']),
+  customerName: z.string().min(1).max(100),
+  customerPhone: z.string().optional(),
+  fileUrl: z.string().url().optional(),
+  pickupLocation: z.string().optional(),
+});
 
-    const validated = schema.parse(body);
+// Schema for pagination
+const paginationSchema = z.object({
+  page: z.number().min(1).default(1),
+  limit: z.number().min(1).max(100).default(20),
+  status: z.enum([
+    'pending', 'payment_pending', 'confirmed', 'printing', 
+    'printed', 'ready', 'picked_up', 'cancelled'
+  ]).optional(),
+});
 
-    // Get shop
-    const shops = await db.query<{ id: string; name: string; bw_price: number; color_price: number; phone: string }>(
-      'SELECT id, name, bw_price, color_price, phone FROM shops WHERE slug = ? AND is_active = 1',
-      [shopSlug]
-    );
+/**
+ * GET /:shopSlug/api/order - Get orders
+ */
+orderRoutes.get('/', async (c) => {
+  const shop = c.get('shop')!;
+  const db = c.env?.PRINT_DB;
+  
+  const query = c.req.query();
+  const page = parseInt(query.page as string) || 1;
+  const limit = parseInt(query.limit as string) || 20;
+  const status = query.status as string;
+  
+  const offset = (page - 1) * limit;
+  
+  let sql = `
+    SELECT id, shop_id, status, print_status, page_count, copies, 
+           color_mode, estimated_total, pickup_pin, customer_name, 
+           customer_phone, created_at, updated_at
+    FROM orders 
+    WHERE shop_id = ?
+  `;
+  const params: any[] = [shop.id];
+  
+  if (status) {
+    sql += ' AND status = ?';
+    params.push(status);
+  }
+  
+  sql += ' ORDER BY created_at DESC LIMIT ? OFFSET ?';
+  params.push(limit, offset);
+  
+  const orders = await db?.prepare(sql).bind(...params).all();
+  
+  // Get total count
+  const countResult = await db?.prepare(`
+    SELECT COUNT(*) as count FROM orders WHERE shop_id = ? ${status ? 'AND status = ?' : ''}
+  `).bind(status ? [...params.slice(0, 1), status] : [shop.id]).first();
+  
+  const total = (countResult?.count as number) || 0;
+  const totalPages = Math.ceil(total / limit);
+  
+  return c.json({
+    success: true,
+    data: {
+      orders: orders?.results || [],
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages,
+        hasNext: page < totalPages,
+        hasPrev: page > 1,
+      },
+    },
+  });
+});
 
-    if (shops.length === 0) {
-      return c.json({
-        success: false,
-        error: {
-          code: 'SHOP_NOT_FOUND',
-          message: 'Shop not found'
-        }
-      }, 404);
-    }
-
-    const shop = shops[0];
-
-    // Calculate price
-    const pricePerPage = validated.color_mode === 'color' ? shop.color_price : shop.bw_price;
-    const estimatedTotal = pricePerPage * validated.page_count * validated.copies;
-
-    // Generate pickup PIN
-    const pickupPin = generatePickupPin();
-
-    // Create order
-    const orderId = crypto.randomUUID().substring(0, 12);
-    const order = await db.query<{ id: string }>(
-      `INSERT INTO orders (id, shop_id, page_count, copies, color_mode, estimated_total, pickup_pin, file_url, customer_name, customer_phone, otp_verified) 
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        orderId,
-        shop.id,
-        validated.page_count,
-        validated.copies,
-        validated.color_mode,
+/**
+ * POST /:shopSlug/api/order - Create new order
+ */
+orderRoutes.post('/', async (c) => {
+  const shop = c.get('shop')!;
+  const body = await c.req.json();
+  const db = c.env?.PRINT_DB;
+  
+  // Validate input
+  const result = orderCreateSchema.safeParse(body);
+  if (!result.success) {
+    return c.json({
+      success: false,
+      error: {
+        code: 'VALIDATION_ERROR',
+        message: 'Invalid order data',
+        details: result.error.errors,
+      },
+    }, 400);
+  }
+  
+  const {
+    pageCount,
+    copies,
+    colorMode,
+    customerName,
+    customerPhone,
+    fileUrl,
+    pickupLocation,
+  } = result.data;
+  
+  // Get shop pricing
+  const shopInfo = await db?.prepare(`
+    SELECT bw_price, color_price FROM shops WHERE id = ?
+  `).bind(shop.id).first();
+  
+  if (!shopInfo) {
+    return c.json({
+      success: false,
+      error: {
+        code: 'SHOP_NOT_FOUND',
+        message: 'Shop configuration not found',
+      },
+    }, 500);
+  }
+  
+  const pricePerCopy = colorMode === 'color' ? (shopInfo.color_price as number) : (shopInfo.bw_price as number);
+  const estimatedTotal = pageCount * copies * pricePerCopy;
+  
+  // Generate pickup pin (6-digit code)
+  const pickupPin = Math.floor(100000 + Math.random() * 900000).toString();
+  
+  // Create order
+  const orderId = generateId();
+  const now = new Date().toISOString();
+  
+  await db?.prepare(`
+    INSERT INTO orders (
+      id, shop_id, page_count, copies, color_mode, 
+      estimated_total, pickup_pin, customer_name, customer_phone,
+      file_url, status, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+  `).bind(
+    orderId,
+    shop.id,
+    pageCount,
+    copies,
+    colorMode,
+    estimatedTotal,
+    pickupPin,
+    customerName,
+    customerPhone || null,
+    fileUrl || null,
+    now,
+    now
+  ).run();
+  
+  return c.json({
+    success: true,
+    data: {
+      order: {
+        id: orderId,
+        shopId: shop.id,
+        status: 'pending',
+        pageCount,
+        copies,
+        colorMode,
         estimatedTotal,
         pickupPin,
-        validated.file_url,
-        validated.customer_name,
-        validated.customer_phone,
-        validated.otp_verified ? 1 : 0
-      ]
-    );
-
-    // Send confirmation email
-    await emailService.sendOrderConfirmation({
-      ...validated,
-      id: orderId,
-      estimated_total: estimatedTotal,
-      pickup_pin: pickupPin,
-      shop: { name: shop.name, phone: shop.phone },
-      created_at: new Date().toISOString()
-    });
-
-    return c.json({
-      success: true,
-      data: {
-        order: {
-          id: orderId,
-          status: 'pending',
-          page_count: validated.page_count,
-          copies: validated.copies,
-          color_mode: validated.color_mode,
-          estimated_total: estimatedTotal,
-          pickup_pin: pickupPin,
-          file_url: validated.file_url,
-          customer_name: validated.customer_name,
-          customer_phone: validated.customer_phone,
-          shop: {
-            name: shop.name,
-            phone: shop.phone
-          }
-        }
-      }
-    }, 201);
-  } catch (error) {
-    if (error instanceof z.ZodError) {
-      return c.json({
-        success: false,
-        error: {
-          code: 'VALIDATION_ERROR',
-          message: 'Invalid input',
-          details: error.errors
-        }
-      }, 400);
-    }
-
-    console.error('Create order error:', error);
-    return c.json({
-      success: false,
-      error: {
-        code: 'INTERNAL_ERROR',
-        message: 'Failed to create order'
-      }
-    }, 500);
-  }
+        customerName,
+        customerPhone,
+        fileUrl,
+        createdAt: now,
+        updatedAt: now,
+      },
+    },
+  }, 201);
 });
 
-// Get orders (with optional filter by status)
-router.get('/', async (c) => {
-  try {
-    const shopSlug = c.req.param('shopSlug') || c.req.path().split('/')[2];
-    const status = c.req.query('status');
-    const limit = parseInt(c.req.query('limit') || '50', 10);
-    
-    // Get shop
-    const shops = await db.query<{ id: string }>(
-      'SELECT id FROM shops WHERE slug = ?',
-      [shopSlug]
-    );
-
-    if (shops.length === 0) {
-      return c.json({
-        success: false,
-        error: {
-          code: 'SHOP_NOT_FOUND',
-          message: 'Shop not found'
-        }
-      }, 404);
-    }
-
-    const shopId = shops[0].id;
-
-    // Build query
-    let sql = `SELECT o.*, p.payment_status, aj.agent_id, aj.status as agent_status 
-               FROM orders o 
-               LEFT JOIN payments p ON o.id = p.order_id 
-               LEFT JOIN agent_health aj ON o.shop_id = aj.shop_id 
-               WHERE o.shop_id = ? 
-               ORDER BY o.created_at DESC 
-               LIMIT ?`;
-    
-    const params = [shopId, limit];
-
-    const results = await db.query(sql, params);
-
-    return c.json({
-      success: true,
-      data: {
-        orders: results,
-        total: results.length
-      }
-    });
-  } catch (error) {
-    console.error('Get orders error:', error);
-    return c.json({
-      success: false,
-      error: {
-        code: 'INTERNAL_ERROR',
-        message: 'Failed to fetch orders'
-      }
-    }, 500);
-  }
-});
-
-export default router;
+export default orderRoutes;

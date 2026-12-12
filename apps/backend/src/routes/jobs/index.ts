@@ -1,16 +1,15 @@
 import { Hono } from 'hono';
+import type { AppEnv } from '../../types';
 import { z } from 'zod';
-import { db } from '../../services/database';
-import { wsService } from '../../services/websocket';
 
-const router = new Hono();
+const router = new Hono<AppEnv>();
 
 // Get user's print jobs
 router.get('/', async (c) => {
   try {
     const userId = c.req.header('X-User-ID') || c.req.query('user_id');
     const limit = parseInt(c.req.query('limit') || '50', 10);
-    
+
     if (!userId) {
       return c.json({
         success: false,
@@ -21,15 +20,19 @@ router.get('/', async (c) => {
       }, 401);
     }
 
-    const jobs = await db.query(
-      `SELECT pj.*, o.id as order_id, o.status as order_status, o.pickup_pin
-       FROM print_jobs pj
-       JOIN orders o ON pj.order_id = o.id
-       WHERE o.customer_email = ? OR o.customer_phone = ?
-       ORDER BY pj.created_at DESC
-       LIMIT ?`,
-      [userId, userId, limit]
-    );
+    const db = c.env?.PRINT_DB;
+    const stmt = db
+      .prepare(
+        `SELECT pj.*, o.id as order_id, o.status as order_status, o.pickup_pin
+         FROM print_jobs pj
+         JOIN orders o ON pj.order_id = o.id
+         WHERE o.customer_name = ? OR o.customer_phone = ?
+         ORDER BY pj.created_at DESC
+         LIMIT ?`
+      )
+      .bind(userId, userId, limit);
+    const result = await stmt.all();
+    const jobs = (result.results as unknown[]) || [];
 
     return c.json({
       success: true,
@@ -54,14 +57,17 @@ router.get('/', async (c) => {
 router.get('/:_id', async (c) => {
   try {
     const jobId = c.req.param('_id');
-
-    const jobs = await db.query(
-      `SELECT pj.*, o.id as order_id, o.status as order_status, o.pickup_pin
-       FROM print_jobs pj
-       JOIN orders o ON pj.order_id = o.id
-       WHERE pj.id = ?`,
-      [jobId]
-    );
+    const db = c.env?.PRINT_DB;
+    const stmt = db
+      .prepare(
+        `SELECT pj.*, o.id as order_id, o.status as order_status, o.pickup_pin
+         FROM print_jobs pj
+         JOIN orders o ON pj.order_id = o.id
+         WHERE pj.id = ?`
+      )
+      .bind(jobId);
+    const result = await stmt.all();
+    const jobs = (result.results as unknown[]) || [];
 
     if (jobs.length === 0) {
       return c.json({

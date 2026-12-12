@@ -5,15 +5,17 @@ compatibility_flags = ["nodejs_compat"]
 
 [vars]
 # Environment variables - set via wrangler secret
-DATABASE_URL = ""
-JWT_SECRET = ""
-RESEND_API_KEY = ""
+ENVIRONMENT = "development"
+NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY = ""
 CLERK_SECRET_KEY = ""
+RESEND_API_KEY = ""
+SUPER_ADMIN_JWT_SECRET = "super-admin-secret-change-in-production"
 
 [[kv_namespaces]]
 binding = "PRINT_KV"
 id = ""
 
+# D1 Database - binding name is "PRINT_DB" to match our code
 [[d1_databases]]
 binding = "PRINT_DB"
 database_name = "print-saas-db"
@@ -26,6 +28,7 @@ bucket_name = "print-saas-files"
 [ai]
 binding = "AI"
 
+# Scheduled jobs (cron triggers)
 [triggers]
 crons = ["*/30 * * * *", "0 * * * *"]
 
